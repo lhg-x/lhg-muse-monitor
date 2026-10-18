@@ -1,0 +1,23 @@
+#!/bin/bash
+# /home/hatch/init.sh — 平台 home-init 钩子：每次沙盒启动后自动运行一次。
+# 运行身份为 root，工作目录为 /home/hatch。必须可执行（chmod 700）才会生效。
+#
+# 幂等：直接复用 Layer 3 的 restore-all.sh
+#   （基础包 cron/openssh → hermes → cf-probe → 看门狗 cron → sshd → 看门狗终检）
+#
+# 注意：home-init 每启动只跑一次、失败不重试。
+# 失败兜底由 hook 探针 keepalive-tripwire（每 10 秒跑 health-check.sh）负责。
+set -euo pipefail
+
+# HOME 加固：若当前 HOME 下找不到 setup 目录但 /home/hatch 下有，纠正后再继续
+if [ ! -d "${HOME:-}/workspace/setup" ] && [ -d /home/hatch/workspace/setup ]; then
+  export HOME=/home/hatch
+fi
+
+RESTORE=/home/hatch/workspace/setup/restore-all.sh
+if [[ ! -x "$RESTORE" ]]; then
+  echo "ERROR: $RESTORE 缺失或不可执行" >&2
+  exit 1
+fi
+
+exec "$RESTORE"
