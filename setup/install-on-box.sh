@@ -33,6 +33,13 @@ copy_scripts() {
       echo "保留已填写的 $DEST/install-cf-probe.sh"
       continue
     fi
+    # 这台电脑上可能已有另一套保活脚本（例如 health-check.sh）。
+    # 内容不同就先备份，避免直接覆盖正在用的文件。
+    if [ -f "$DEST/$base" ] && ! cmp -s "$f" "$DEST/$base"; then
+      mkdir -p "$DEST/state"
+      cp -a "$DEST/$base" "$DEST/state/${base}.bak.$(date +%Y%m%d%H%M%S)"
+      echo "已备份将覆盖的 $DEST/$base"
+    fi
     cp -a "$f" "$DEST/$base"
   done
 }

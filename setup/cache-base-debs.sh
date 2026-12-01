@@ -24,7 +24,9 @@ if ! as_root apt-get update; then
   echo "[error] apt-get update 失败" >&2
   exit 1
 fi
-if ! as_root apt-get install -y --download-only cron openssh-server; then
+# 包已经装上时，不加 --reinstall 就不会往 archives 里再下一份。
+# 电脑更新后仍需要这些 deb，所以这里强制重下。
+if ! as_root apt-get install -y --download-only --reinstall cron openssh-server; then
   echo "[error] 下载 cron/openssh-server 失败" >&2
   exit 1
 fi

@@ -108,6 +108,28 @@ GROK_BOT_INSTALL_HOOK=0 \
 grep -q 'probe-test' "$tmp/dest/install-cf-probe.sh" || bad "重装覆盖了已填写的 install-cf-probe.sh"
 # 把测试替身从临时文件清掉即可，仓库副本必须仍是占位符
 grep -q '<PROBE_ID>' "$ROOT/setup/install-cf-probe.sh" || bad "仓库里的占位符被动过"
+# 覆盖已有且内容不同的文件前要备份
+printf 'old-health\n' >"$tmp/dest/health-check.sh"
+GROK_BOT_SETUP_DIR="$tmp/dest" \
+GROK_BOT_INSTALL_HOOK=0 \
+  bash "$ROOT/setup/install-on-box.sh" >"$tmp/install-backup-out"
+grep -q '已备份将覆盖的' "$tmp/install-backup-out" || bad "覆盖不同文件时没有备份提示"
+bak="$(find "$tmp/dest/state" -name 'health-check.sh.bak.*' | head -1)"
+[ -n "$bak" ] || bad "没有 health-check.sh 的备份"
+grep -q 'old-health' "$bak" || bad "备份不是被覆盖前的内容"
+grep -q 'old-health' "$tmp/dest/health-check.sh" && bad "旧 health-check.sh 没有被仓库版本替换"
+
+# 打不开的 dpkg 锁不能当成占用。函数写死了系统路径，这里只在当前用户
+# 打不开这些文件时检查：应很快返回，且在没有 apt/dpkg 进程时不是“占用”。
+if ! pgrep -x apt-get >/dev/null 2>&1 && ! pgrep -x apt >/dev/null 2>&1 && ! pgrep -x dpkg >/dev/null 2>&1; then
+  # shellcheck disable=SC1091
+  . "$ROOT/setup/lib-pkgs.sh"
+  if [ -e /var/lib/dpkg/lock ] && [ ! -w /var/lib/dpkg/lock ] && [ "$(id -u)" -ne 0 ]; then
+    if ! sudo -n true >/dev/null 2>&1; then
+      dpkg_lock_held && bad "没有权限打开 dpkg 锁时被当成占用"
+    fi
+  fi
+fi
 
 pkill -f "$tmp/setup/box-init.sh" 2>/dev/null || true
 if [ "$fail" = 0 ]; then

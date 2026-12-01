@@ -14,10 +14,19 @@ dpkg_lock_held() {
   if pgrep -x apt-get >/dev/null 2>&1 || pgrep -x apt >/dev/null 2>&1 || pgrep -x dpkg >/dev/null 2>&1; then
     return 0
   fi
+  # flock 打不开 root 拥有的锁文件时会返回非 0（如 66 Permission denied）。
+  # 不能把“没权限检查”当成“锁被占用”，否则非 root 会空等满整段超时。
   if command -v flock >/dev/null 2>&1; then
     for f in /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock; do
-      if [ -e "$f" ] && ! flock -n "$f" true 2>/dev/null; then
-        return 0
+      [ -e "$f" ] || continue
+      if [ -w "$f" ] || [ "$(id -u)" -eq 0 ]; then
+        if ! flock -n "$f" true 2>/dev/null; then
+          return 0
+        fi
+      elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+        if ! sudo -n flock -n "$f" true 2>/dev/null; then
+          return 0
+        fi
       fi
     done
   fi
