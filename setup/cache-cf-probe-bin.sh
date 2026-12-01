@@ -3,7 +3,7 @@
 #
 # 为什么需要它：install-cf-probe.sh 只缓存了「安装脚本」，而安装脚本本身还要去
 # GitHub releases 下载 8MB 左右的二进制。网络不可达时这一步会失败，探针就装不上。
-# 把二进制也缓存一份到 $HOME（沙盒重建不丢），恢复时零下载。
+# 把二进制也缓存一份到 setup 目录（放在 /workspace 下时，电脑更新后还在），恢复时零下载。
 set -uo pipefail
 
 SETUP_DIR="${CF_PROBE_SETUP_DIR:-$(cd "$(dirname "$0")" && pwd)}"

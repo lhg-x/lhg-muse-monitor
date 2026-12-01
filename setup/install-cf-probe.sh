@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # install-cf-probe.sh — 安装/重装 cf-probe 探针（幂等，可反复执行）。
 #
-#
-# - 不要提交到任何仓库、不要贴进聊天、不要复制到别处。
-#  - 部署时把三个占位符换成真实值（已替换，勿动）。
-# 换完必须自检一次：grep 不到占位符才算换干净。
-# - 密钥只在这里（+ Cloudflare Worker 的 API_SECRET）落盘，不要再另存副本。
+# 仓库里这三个值必须一直是占位符。部署时只改电脑上的副本
+# /workspace/setup/install-cf-probe.sh（chmod 600），改完确认 grep 不到尖括号占位符。
+# 不要把真实探针 ID、API_SECRET 或 Worker URL 提交回仓库，也不要贴进聊天。
 #
 # 结构对照上游（huilang-me/cfsm-agent install.sh）：
 # 1. 优先下载最新安装器，失败时用本地缓存 cf-probe-install.saved.sh，

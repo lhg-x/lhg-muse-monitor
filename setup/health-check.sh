@@ -1,41 +1,39 @@
 #!/usr/bin/env bash
-# health-check.sh — 沙盒健康检查，供平台 hook 探针（keepalive-tripwire）与看门狗调用。
-# 退出码：0=健康；1=需要恢复（疑似重建或关键服务全挂）。实现只返回 0/1；
-#          调用方（hook 探针）：rc=1 立即唤醒恢复；非 0/1 累计连续 3 次才唤醒。
+# health-check.sh — 给 shell hook、routine 和看门狗用的健康检查。
+# 退出码：0=健康；1=需要恢复。调用方只把 0 和 1 当确定结论。
 #
-# 检查项（与 watchdog.sh / restore-all.sh 保持一致）：
-#   1. cf-probe systemd 服务 active
-#   2. hermes 微信网关进程存活
-#   3. sshd 进程存活
-#   4. cron 进程存活 且 crontab 里有看门狗
+# 检查项：
+#   1. cf-probe 在跑（systemd active，或进程名 cf-probe）
+#   2. 配置过微信账号时，hermes 网关进程还在
+#   3. 没有 .skip-sshd 时，sshd 在跑
+#   4. cron 里有看门狗且 cron 在跑，或者 watchdog-loop 在跑
+set -uo pipefail
+export GROK_BOT_RESTORE_ACTIVE=1
 
-# HOME 加固：若当前 HOME 下找不到 setup 目录但 /home/hatch 下有，
-# 说明运行环境异常（如 HOME=/root），纠正后再继续（见 skill 避坑）
-if [ ! -d "$HOME/workspace/setup" ] && [ -d /home/hatch/workspace/setup ]; then
-  export HOME=/home/hatch
-fi
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "$HERE/lib-paths.sh"
+# shellcheck disable=SC1091
+. "$HERE/lib-probe.sh"
 
-SETUP_DIR="$HOME/workspace/setup"
 failures=""
 
-if [ "$(systemctl is-active cf-probe 2>/dev/null)" != "active" ]; then
+if ! probe_running; then
   failures="$failures cf-probe"
 fi
-# hermes 微信网关：只有配置过微信账号（有账号凭据）才检查进程；
-# 从未配置（用户选择不装 Hermes）则跳过，与 watchdog.sh 的逻辑一致
-if compgen -G "$HOME/.hermes/weixin/accounts/*.json" > /dev/null 2>&1; then
+if compgen -G "$BOX_HOME/.hermes/weixin/accounts/*.json" > /dev/null 2>&1 \
+  || compgen -G "$HOME/.hermes/weixin/accounts/*.json" > /dev/null 2>&1; then
   if ! pgrep -f "hermes-agent.*[g]ateway" >/dev/null 2>&1; then
     failures="$failures hermes-gateway"
   fi
 fi
-if ! pgrep -f "[/]usr/sbin/sshd" >/dev/null 2>&1; then
-  failures="$failures sshd"
+if [ ! -f "$SETUP_DIR/.skip-sshd" ]; then
+  if ! pgrep -f "[/]usr/sbin/sshd" >/dev/null 2>&1; then
+    failures="$failures sshd"
+  fi
 fi
-if ! pgrep -f "[/]usr/sbin/cron" >/dev/null 2>&1; then
-  failures="$failures cron-daemon"
-fi
-if ! crontab -l 2>/dev/null | grep -q "watchdog.sh"; then
-  failures="$failures cron-entry"
+if ! scheduler_healthy; then
+  failures="$failures scheduler"
 fi
 
 if [ -z "$failures" ]; then
@@ -43,8 +41,17 @@ if [ -z "$failures" ]; then
   exit 0
 fi
 
-# 区分"重建"还是"普通故障"：/usr 关键二进制都没了 => 重建
-if [ ! -x /usr/bin/crontab ] || [ ! -x /usr/sbin/sshd ] || [ ! -f /usr/local/bin/cf-probe ]; then
+missing_base=0
+if ! probe_bin >/dev/null 2>&1; then
+  missing_base=1
+fi
+if [ ! -f "$SETUP_DIR/.skip-sshd" ] && [ ! -x /usr/sbin/sshd ]; then
+  missing_base=1
+fi
+if ! command -v crontab >/dev/null 2>&1 && ! watchdog_loop_running; then
+  missing_base=1
+fi
+if [ "$missing_base" = 1 ]; then
   echo "REBUILD_DETECTED: missing base binaries; failed:$failures"
   exit 1
 fi
