@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # restore-all.sh — 电脑被更新、Recover 或 Reset 之后的一键恢复（幂等）。
-#   基础包(cron/openssh，优先离线缓存) → hermes（可跳过）→ cf-probe
-#   → cron 或本机循环 → sshd（可跳过）→ 看门狗
+#   cron（优先离线缓存）→ hermes（.skip-hermes 时整段跳过）
+#   → cron 或本机循环（不同时跑）→ sshd（.skip-sshd 时整段跳过）→ 看门狗
+# 默认不安装、不拉起 cf-probe，也不处理 MuseAutoApprove。
 # 锁用原子 mkdir。不要用 flock 包住整个脚本，避免描述符被子进程继承。
 set -uo pipefail
 export GROK_BOT_RESTORE_ACTIVE=1
@@ -10,7 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
 . "$HERE/lib-paths.sh"
 # shellcheck disable=SC1091
-. "$HERE/lib-probe.sh"
+. "$HERE/lib-sched.sh"
 # shellcheck disable=SC1091
 . "$HERE/lib-pkgs.sh"
 
@@ -64,7 +65,14 @@ if [ ! -f "$SETUP_DIR/.skip-sshd" ] && [ ! -x /usr/sbin/sshd ]; then
 fi
 if [ "$need_pkgs" = 1 ]; then
   log "安装基础包（优先离线缓存）"
-  install_offline_debs "$SETUP_DIR/deb-cache" "$LOG" || true
+  deb_exclude=""
+  apt_pkgs="cron"
+  if [ -f "$SETUP_DIR/.skip-sshd" ]; then
+    deb_exclude='^openssh'
+  else
+    apt_pkgs="cron openssh-server"
+  fi
+  install_offline_debs "$SETUP_DIR/deb-cache" "$LOG" "$deb_exclude" || true
   base_ok=1
   [ -x /usr/bin/crontab ] || base_ok=0
   if [ ! -f "$SETUP_DIR/.skip-sshd" ] && [ ! -x /usr/sbin/sshd ]; then
@@ -75,9 +83,10 @@ if [ "$need_pkgs" = 1 ]; then
   else
     log "离线缓存不可用或不完整，回退 apt"
     write_apt_proxy_conf
+    # shellcheck disable=SC2086
     if as_root apt-get update -qq >>"$LOG" 2>&1 \
       && as_root apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
-           cron openssh-server >>"$LOG" 2>&1; then
+           $apt_pkgs >>"$LOG" 2>&1; then
       log "apt 安装基础包完成"
     else
       log "WARN: apt 安装基础包失败（没有 root / 免密 sudo，或软件源不可用）"
@@ -92,58 +101,6 @@ if [ -f "$SETUP_DIR/.skip-hermes" ]; then
 else
   log "恢复 hermes"
   bash "$SETUP_DIR/restore-hermes.sh" >>"$LOG" 2>&1 && log "hermes 恢复完成" || log "WARN: hermes 恢复失败"
-fi
-
-log "安装 cf-probe"
-bash "$SETUP_DIR/run-probe-install.sh" >>"$LOG" 2>&1 && log "cf-probe 安装完成" || log "WARN: cf-probe 安装失败"
-if ! probe_running; then
-  ensure_probe && log "cf-probe 进程已拉起" || log "WARN: cf-probe 仍未运行"
-fi
-
-# MuseAutoApprove 只连 Muse/hatch 网关。Grok Bot 的审批是 Auto-review，没有同一套接口。
-# 默认不启动。只有显式放了 .enable-muse-autoapprove 才沿用旧逻辑。
-MUSE_APP=""
-for c in \
-  /workspace/muse-guardian/MuseAutoApprove \
-  "$BOX_HOME/workspace/muse-guardian/MuseAutoApprove" \
-  /home/hatch/workspace/muse-guardian/MuseAutoApprove
-do
-  if [ -f "$c/muse-daemon.cjs" ]; then
-    MUSE_APP="$c"
-    break
-  fi
-done
-if [ ! -f "$SETUP_DIR/.enable-muse-autoapprove" ]; then
-  log "跳过 MuseAutoApprove（未放置 .enable-muse-autoapprove）"
-elif [ -n "$MUSE_APP" ]; then
-  export PATH="$BOX_HOME/.local/bin:$PATH"
-  if ! command -v node >/dev/null 2>&1; then
-    log "WARN: node 不可用，MuseAutoApprove 无法启动。装好 Node 后看门狗会再试。"
-  else
-    if ! (cd "$MUSE_APP" && node -e 'require("undici");require("ws");require("https-proxy-agent");require("sodium-native")' >/dev/null 2>&1); then
-      if [ -f "$SETUP_DIR/muse-node_modules.tar.gz" ]; then
-        log "解包离线依赖（muse-node_modules.tar.gz）。解出来的 node_modules 目录在电脑更新后不会被保存。"
-        tar -xzf "$SETUP_DIR/muse-node_modules.tar.gz" -C "$MUSE_APP" >>"$LOG" 2>&1 \
-          || log "WARN: 离线依赖解包失败"
-      else
-        log "尝试 npm install（无网时会失败）"
-        (cd "$MUSE_APP" && npm install --no-audit --no-fund >>"$LOG" 2>&1) || log "WARN: npm install 失败"
-      fi
-    fi
-    if [ ! -e "$MUSE_APP/data/muse-daemon.stop" ] && ! pgrep -f "[m]use-daemon.cjs" >/dev/null 2>&1; then
-      mkdir -p "$MUSE_APP/log"
-      (
-        cd "$MUSE_APP" && GROK_BOT_RESTORE_ACTIVE=1 MUSE_PROXY="${https_proxy:-}" \
-          setsid nohup node muse-daemon.cjs --loop 10000 --always --fallback-once >> log/muse-console.log 2>&1 &
-      ) >/dev/null 2>&1 || true
-      sleep 3
-      pgrep -f "[m]use-daemon.cjs" >/dev/null 2>&1 && log "MuseAutoApprove 已启动" || log "WARN: MuseAutoApprove 启动失败"
-    else
-      log "MuseAutoApprove 已在运行或处于维护模式，跳过"
-    fi
-  fi
-else
-  log "启用了 MuseAutoApprove，但没有找到 muse-daemon.cjs"
 fi
 
 if [ -x /usr/bin/crontab ]; then

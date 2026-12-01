@@ -1,13 +1,8 @@
 #!/bin/bash
 # box-init.sh — Grok Bot 电脑上的恢复入口。
 # 安装位置：/workspace/setup/box-init.sh
-#
-# Muse 时代的平台会在每次启动时执行 /home/hatch/init.sh，而且文件必须是 chmod 700。
-# Grok Bot 没有这条约定，chmod 不会让平台自动跑这个文件。
-# 本脚本只在被调用时运行，调用方是：
-#   - ~/.bashrc / 已存在的 ~/.profile 里的 shell hook（有 shell 启动时）
-#   - 一个 Grok Bot routine（后盾，会消耗用量）
-#   - Enterprise 的 Team Setup Script（电脑启动时，以及运行期间大约每天一次）
+# 平台不会因为某个固定路径或 chmod 就自动执行它。
+# 调用方：~/.bashrc 里的 shell hook、Grok Bot routine、可选的 Enterprise Team Setup Script。
 set -uo pipefail
 export GROK_BOT_RESTORE_ACTIVE=1
 

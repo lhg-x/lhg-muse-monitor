@@ -2,11 +2,9 @@
 # health-check.sh — 给 shell hook、routine 和看门狗用的健康检查。
 # 退出码：0=健康；1=需要恢复。调用方只把 0 和 1 当确定结论。
 #
-# 检查项：
-#   1. cf-probe 在跑（systemd active，或进程名 cf-probe）
-#   2. 配置过微信账号时，hermes 网关进程还在
-#   3. 没有 .skip-sshd 时，sshd 在跑
-#   4. cron 里有看门狗且 cron 在跑，或者 watchdog-loop 在跑
+# 默认只检查调度器：cron 在跑且 crontab 里有 watchdog.sh，或者（没有可用 cron 时）
+# watchdog-loop 在跑。不检查 cf-probe。
+# .skip-sshd 存在时不检查 sshd。.skip-hermes 存在时不检查 Hermes，哪怕微信账号文件还在。
 set -uo pipefail
 export GROK_BOT_RESTORE_ACTIVE=1
 
@@ -14,17 +12,16 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
 . "$HERE/lib-paths.sh"
 # shellcheck disable=SC1091
-. "$HERE/lib-probe.sh"
+. "$HERE/lib-sched.sh"
 
 failures=""
 
-if ! probe_running; then
-  failures="$failures cf-probe"
-fi
-if compgen -G "$BOX_HOME/.hermes/weixin/accounts/*.json" > /dev/null 2>&1 \
-  || compgen -G "$HOME/.hermes/weixin/accounts/*.json" > /dev/null 2>&1; then
-  if ! pgrep -f "hermes-agent.*[g]ateway" >/dev/null 2>&1; then
-    failures="$failures hermes-gateway"
+if [ ! -f "$SETUP_DIR/.skip-hermes" ]; then
+  if compgen -G "$BOX_HOME/.hermes/weixin/accounts/*.json" > /dev/null 2>&1 \
+    || compgen -G "$HOME/.hermes/weixin/accounts/*.json" > /dev/null 2>&1; then
+    if ! pgrep -f "hermes-agent.*[g]ateway" >/dev/null 2>&1; then
+      failures="$failures hermes-gateway"
+    fi
   fi
 fi
 if [ ! -f "$SETUP_DIR/.skip-sshd" ]; then
@@ -41,18 +38,8 @@ if [ -z "$failures" ]; then
   exit 0
 fi
 
-missing_base=0
-if ! probe_bin >/dev/null 2>&1; then
-  missing_base=1
-fi
-if [ ! -f "$SETUP_DIR/.skip-sshd" ] && [ ! -x /usr/sbin/sshd ]; then
-  missing_base=1
-fi
 if ! command -v crontab >/dev/null 2>&1 && ! watchdog_loop_running; then
-  missing_base=1
-fi
-if [ "$missing_base" = 1 ]; then
-  echo "REBUILD_DETECTED: missing base binaries; failed:$failures"
+  echo "REBUILD_DETECTED: missing scheduler; failed:$failures"
   exit 1
 fi
 

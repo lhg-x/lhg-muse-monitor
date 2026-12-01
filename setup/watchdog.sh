@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# watchdog.sh — 大约每分钟巡检：cf-probe、hermes（若已配置）、sshd（若未跳过）。
-# 调度来自 cron，或来自 watchdog-loop.sh。修不好就写日志。
+# watchdog.sh — 大约每分钟巡检调度器还在不在，并在未跳过时照看 sshd / Hermes。
+# 默认不安装、不拉起 cf-probe，也不处理 MuseAutoApprove。
+# .skip-hermes 存在时不扫描 Hermes 进程或日志，也不启动网关。
+# .skip-sshd 存在时不安装、不启动 sshd。
+# 调度来自 cron，或来自 watchdog-loop.sh（二者不同时作为健康条件）。修不好就写日志。
 # 单实例用原子 mkdir，不用 flock，避免描述符被子进程继承。
 set -uo pipefail
 export GROK_BOT_RESTORE_ACTIVE=1
@@ -9,7 +12,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck disable=SC1091
 . "$HERE/lib-paths.sh"
 # shellcheck disable=SC1091
-. "$HERE/lib-probe.sh"
+. "$HERE/lib-sched.sh"
 # shellcheck disable=SC1091
 . "$HERE/lib-pkgs.sh"
 
@@ -50,27 +53,9 @@ fi
 echo $$ > "$LOCKDIR/pid"
 trap 'rm -rf "$LOCKDIR"' EXIT
 
-# --- 1. cf-probe ---
-if ! probe_running; then
-  log "cf-probe 未运行，尝试拉起"
-  if ensure_probe; then
-    log "cf-probe 已拉起"
-  else
-    log "拉起失败，执行重装"
-    if bash "$SETUP_DIR/run-probe-install.sh" >>"$LOG" 2>&1; then
-      log "cf-probe 重装成功"
-    else
-      log "cf-probe 重装失败"
-    fi
-  fi
-fi
-
-bash "$SETUP_DIR/refresh-probe-proxy.sh" >>"$LOG" 2>&1 || true
-if ! probe_running; then
-  ensure_probe >>"$LOG" 2>&1 || log "代理刷新后 cf-probe 未恢复"
-fi
-
-# --- 2a. hermes 微信网关：进程活着但连接卡死 ---
+# --- hermes：.skip-hermes 时整段不做，即使微信账号文件还在 ---
+if [ ! -f "$SETUP_DIR/.skip-hermes" ]; then
+# 进程活着但连接卡死
 WXLOG="$BOX_HOME/.hermes/logs/weixin-gateway.log"
 WX_RESTART_TS="$SETUP_DIR/.wx-wedged-restart-ts"
 if pgrep -f "hermes-agent.*[g]ateway" >/dev/null 2>&1 && [ -f "$WXLOG" ]; then
@@ -140,8 +125,9 @@ if ! pgrep -f "hermes-agent.*[g]ateway" >/dev/null 2>&1; then
     fi
   fi
 fi
+fi
 
-# --- 3. sshd ---
+# --- sshd ---
 if [ -f "$SETUP_DIR/.skip-sshd" ]; then
   :
 elif [ ! -x /usr/sbin/sshd ]; then
@@ -174,50 +160,12 @@ if [ ! -f "$SETUP_DIR/.skip-sshd" ] && [ -x /usr/sbin/sshd ]; then
   fi
 fi
 
-# --- 4. 日志裁剪 ---
-MUSE_APP=""
-for c in /workspace/muse-guardian/MuseAutoApprove "$BOX_HOME/workspace/muse-guardian/MuseAutoApprove"; do
-  if [ -d "$c/log" ]; then MUSE_APP="$c"; break; fi
-done
-for f in "$LOG" \
-         "$BOX_HOME/.hermes/logs/weixin-gateway.log" \
-         ${MUSE_APP:+"$MUSE_APP"/log/*.ndjson} \
-         ${MUSE_APP:+"$MUSE_APP"/log/muse-console.log} \
-         "$BOX_HOME/hooks/logs"/*.jsonl \
-         "$SETUP_DIR/logs"/*.log; do
+# --- 日志裁剪 ---
+if [ ! -f "$SETUP_DIR/.skip-hermes" ]; then
+  trim_log_file "$BOX_HOME/.hermes/logs/weixin-gateway.log"
+fi
+for f in "$LOG" "$SETUP_DIR/logs"/*.log; do
   trim_log_file "$f"
 done
-
-# --- 5. MuseAutoApprove（仅在显式启用时）---
-if [ -f "$SETUP_DIR/.enable-muse-autoapprove" ] && [ -n "$MUSE_APP" ] && [ -f "$MUSE_APP/muse-daemon.cjs" ] \
-   && [ ! -e "$MUSE_APP/data/muse-daemon.stop" ]; then
-  MUSE_DLOG="$MUSE_APP/log/daemon-log.ndjson"
-  if pgrep -f "[m]use-daemon.cjs" >/dev/null 2>&1; then
-    last_ts="$(tail -n 5 "$MUSE_DLOG" 2>/dev/null | grep -o '"ts":[0-9]*' | tail -1 | cut -d: -f2)"
-    if [ -n "$last_ts" ] && [ "$(( $(date +%s) * 1000 - last_ts ))" -gt 900000 ]; then
-      pid="$(cat "$MUSE_APP/data/muse-daemon.pid" 2>/dev/null || true)"
-      if [ -n "$pid" ] && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "[m]use-daemon.cjs"; then
-        kill -TERM "$pid" 2>/dev/null || true
-        log "MuseAutoApprove 日志停滞 15 分钟，已 TERM pid=$pid（下一轮重启）"
-      fi
-    fi
-  else
-    if (cd "$MUSE_APP" && node muse-daemon.cjs --check >/dev/null 2>&1); then
-      mkdir -p "$MUSE_APP/log"
-      (
-        cd "$MUSE_APP" && GROK_BOT_RESTORE_ACTIVE=1 MUSE_PROXY="${https_proxy:-}" \
-          setsid nohup node muse-daemon.cjs --loop 10000 --always --fallback-once >> log/muse-console.log 2>&1 &
-      ) >/dev/null 2>&1 || true
-      sleep 3
-      if pgrep -f "[m]use-daemon.cjs" >/dev/null 2>&1; then
-        log "MuseAutoApprove 拉起成功"
-      else
-        log "MuseAutoApprove 拉起失败（看 $MUSE_APP/log/muse-console.log）"
-      fi
-    else
-      log "MuseAutoApprove 预检未过（缺凭据且无有效会话），跳过"
-    fi
-  fi
-fi
 
 log "巡检完成"

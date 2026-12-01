@@ -13,5 +13,5 @@ bash /workspace/setup/box-init.sh --caller routine
 它会打印 health_exit= 和一个数字。
 
 health_exit=0：什么都不要说，不要写记忆，不要改启动文件。
-其他情况：用一两句中文说明哪一项没起来。可以看 /workspace/setup/logs/restore.log 和 /workspace/setup/logs/box-init.log 的最后几行，但不要复述 install-cf-probe.sh 里的探针 ID、密钥或 Worker 地址，也不要复述代理 URL。不要反复重试。不要编辑 ~/.bashrc 或 ~/.profile。
+其他情况：用一两句中文说明哪一项没起来。可以看 /workspace/setup/logs/restore.log 和 /workspace/setup/logs/box-init.log 的最后几行，但不要复述日志里的密钥、令牌或代理 URL。不要反复重试。不要编辑 ~/.bashrc 或 ~/.profile。
 ```

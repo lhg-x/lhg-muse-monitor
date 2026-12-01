@@ -3,19 +3,20 @@
 # 从仓库副本运行，例如：
 #   git clone <repo> /workspace/src/lhg-muse-monitor
 #   bash /workspace/src/lhg-muse-monitor/setup/install-on-box.sh
-# 不读取、不写入真实探针密钥。已填过占位符的 install-cf-probe.sh 不会被覆盖。
+# 入口只用 setup/box-init.sh。默认写上 .skip-hermes 和 .skip-sshd。
+# 不安装 cf-probe，也不注册旧的 Muse/hatch hook。
 set -euo pipefail
 
 SOURCE_SETUP="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SOURCE_SETUP/.." && pwd)"
-if [ ! -f "$REPO_ROOT/init.sh.template" ] && [ ! -f "$SOURCE_SETUP/box-init.sh" ]; then
+if [ ! -f "$SOURCE_SETUP/box-init.sh" ]; then
   echo "找不到 box-init 入口。请从仓库副本运行。" >&2
   exit 1
 fi
 
 DEST="${GROK_BOT_SETUP_DIR:-/workspace/setup}"
 if [ "$SOURCE_SETUP" = "$DEST" ]; then
-  echo "警告：安装目录就是仓库里的 setup/。探针密钥会落在 git 工作区里，填完不要 commit。" >&2
+  echo "警告：安装目录就是仓库里的 setup/。运行产生的日志和跳过标记不要提交。" >&2
 fi
 mkdir -p "$DEST/state" "$DEST/logs"
 
@@ -28,11 +29,6 @@ copy_scripts() {
     case "$base" in
       *.log) continue ;;
     esac
-    if [ "$base" = "install-cf-probe.sh" ] && [ -f "$DEST/install-cf-probe.sh" ] \
-      && ! grep -q '<PROBE_ID>' "$DEST/install-cf-probe.sh"; then
-      echo "保留已填写的 $DEST/install-cf-probe.sh"
-      continue
-    fi
     # 这台电脑上可能已有另一套保活脚本（例如 health-check.sh）。
     # 内容不同就先备份，避免直接覆盖正在用的文件。
     if [ -f "$DEST/$base" ] && ! cmp -s "$f" "$DEST/$base"; then
@@ -46,12 +42,12 @@ copy_scripts() {
 
 copy_scripts
 
-if [ -f "$REPO_ROOT/init.sh.template" ]; then
-  cp -a "$REPO_ROOT/init.sh.template" "$DEST/box-init.sh"
-elif [ -f "$SOURCE_SETUP/box-init.sh" ]; then
-  cp -a "$SOURCE_SETUP/box-init.sh" "$DEST/box-init.sh"
-fi
 if [ -f "$REPO_ROOT/hooks/scripts/box-shell-hook.sh" ]; then
+  if [ -f "$DEST/box-shell-hook.sh" ] && ! cmp -s "$REPO_ROOT/hooks/scripts/box-shell-hook.sh" "$DEST/box-shell-hook.sh"; then
+    mkdir -p "$DEST/state"
+    cp -a "$DEST/box-shell-hook.sh" "$DEST/state/box-shell-hook.sh.bak.$(date +%Y%m%d%H%M%S)"
+    echo "已备份将覆盖的 $DEST/box-shell-hook.sh"
+  fi
   cp -a "$REPO_ROOT/hooks/scripts/box-shell-hook.sh" "$DEST/box-shell-hook.sh"
 fi
 
@@ -59,14 +55,17 @@ chmod 755 "$DEST"/*.sh 2>/dev/null || true
 chmod 644 "$DEST"/lib-*.sh "$DEST/box-shell-hook.sh" 2>/dev/null || true
 chmod 755 "$DEST/box-init.sh" "$DEST/watchdog.sh" "$DEST/watchdog-loop.sh" \
   "$DEST/restore-all.sh" "$DEST/health-check.sh" "$DEST/install-on-box.sh" 2>/dev/null || true
-if [ -f "$DEST/install-cf-probe.sh" ]; then
-  chmod 600 "$DEST/install-cf-probe.sh"
-fi
 
 if [ ! -f "$DEST/state/install-initialized" ]; then
   touch "$DEST/.skip-hermes"
   date -Is >"$DEST/state/install-initialized"
-  echo "已创建 $DEST/.skip-hermes（沿用 2026-10 不装 Hermes 的决定）。要装就删掉这个文件。"
+  echo "已创建 $DEST/.skip-hermes。要装 Hermes 就删掉这个文件。"
+fi
+# 新默认是不装 sshd。已经删掉跳过文件的机器，靠这个标记避免下次安装又写回去。
+if [ ! -f "$DEST/state/sshd-default-applied" ]; then
+  touch "$DEST/.skip-sshd"
+  date -Is >"$DEST/state/sshd-default-applied"
+  echo "已创建 $DEST/.skip-sshd。要装 sshd 就删掉这个文件后再跑恢复。"
 fi
 
 if [ "${GROK_BOT_INSTALL_HOOK:-1}" = "1" ]; then
@@ -136,12 +135,11 @@ fi
 cat <<EOF
 
 装好了：$DEST
-接下来手动做：
-  1. 编辑 $DEST/install-cf-probe.sh，替换 <PROBE_ID> <API_SECRET> <WORKER_URL>。
-     这个文件权限是 600。不要把填好的文件提交回仓库。
-  2. 有网时：bash $DEST/cache-cf-probe-bin.sh
-     需要离线装 cron/sshd 时再：bash $DEST/cache-base-debs.sh
-  3. 跑一次：bash $DEST/box-init.sh --caller manual
+默认不装 cf-probe、sshd、Hermes，也不跑 MuseAutoApprove。
+接下来：
+  1. bash $DEST/box-init.sh --caller manual
      看到 health_exit=0 再往下。
-  4. 按 docs/部署手册.md 让一个 Bot 建 routine。Enterprise 才需要 Team Setup Script。
+  2. 按 docs/部署手册.md 让一个 Bot 建每 2 小时的 routine。shell hook 保持开着。
+  3. 可选：bash $DEST/cache-base-debs.sh 只缓存 cron，供离线重装。
+     Enterprise 才需要 Team Setup Script，manifest 里不要写密钥。
 EOF

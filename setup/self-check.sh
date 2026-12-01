@@ -12,21 +12,24 @@ while IFS= read -r f; do
   if ! bash -n "$f"; then
     bad "bash -n $f"
   fi
-done < <(find setup hooks init.sh.template -type f -name '*.sh' 2>/dev/null)
+done < <(find setup hooks archive -type f -name '*.sh' 2>/dev/null)
 
-if ! cmp -s init.sh.template setup/box-init.sh; then
-  bad "init.sh.template 与 setup/box-init.sh 不一致"
+if ! grep -q "<PROBE_ID>" archive/cf-probe/install-cf-probe.sh \
+  || ! grep -q "<API_SECRET>" archive/cf-probe/install-cf-probe.sh \
+  || ! grep -q "<WORKER_URL>" archive/cf-probe/install-cf-probe.sh; then
+  bad "归档的 install-cf-probe.sh 里的占位符被换掉了"
 fi
 
-if ! grep -q "<PROBE_ID>" setup/install-cf-probe.sh \
-  || ! grep -q "<API_SECRET>" setup/install-cf-probe.sh \
-  || ! grep -q "<WORKER_URL>" setup/install-cf-probe.sh; then
-  bad "install-cf-probe.sh 里的占位符被换掉了"
+default_hits="$(grep -n -E 'run-probe-install|ensure_probe|refresh-probe-proxy|install-cf-probe|muse-daemon|enable-muse-autoapprove' setup/*.sh \
+  | grep -v 'self-check.sh:' \
+  | grep -v -E ':[0-9]+:[[:space:]]*#' || true)"
+if [ -n "$default_hits" ]; then
+  printf '%s\n' "$default_hits" >&2
+  bad "默认脚本仍会调用探针或 MuseAutoApprove"
 fi
 
 hatch_hits="$(grep -n -E '/home/hatch' setup/*.sh \
   | grep -v 'lib-paths.sh:' \
-  | grep -v 'restore-all.sh:' \
   | grep -v 'self-check.sh:' \
   | grep -v -E ':[0-9]+:[[:space:]]*#' || true)"
 if [ -n "$hatch_hits" ]; then
@@ -98,16 +101,14 @@ GROK_BOT_BASHRC="$tmp/bashrc" \
 grep -q 'grok-bot-monitor' "$tmp/bashrc" || bad "安装器没有写入 bashrc 标记"
 grep -q "$tmp/dest/box-shell-hook.sh" "$tmp/bashrc" || bad "bashrc 没有指向安装目录里的 hook"
 [ -f "$tmp/dest/.skip-hermes" ] || bad "首次安装没有创建 .skip-hermes"
-[ -f "$tmp/dest/install-cf-probe.sh" ] || bad "没有复制 install-cf-probe.sh"
-# 第二次安装保留已填写的探针脚本
-sed -i 's/<PROBE_ID>/probe-test/' "$tmp/dest/install-cf-probe.sh"
+[ -f "$tmp/dest/.skip-sshd" ] || bad "首次安装没有创建 .skip-sshd"
+[ ! -e "$tmp/dest/install-cf-probe.sh" ] || bad "默认安装复制了探针脚本"
+# 操作者删掉 .skip-sshd 之后，再次安装不要写回去
+rm -f "$tmp/dest/.skip-sshd"
 GROK_BOT_SETUP_DIR="$tmp/dest" \
-GROK_BOT_BASHRC="$tmp/bashrc" \
 GROK_BOT_INSTALL_HOOK=0 \
   bash "$ROOT/setup/install-on-box.sh" >/dev/null
-grep -q 'probe-test' "$tmp/dest/install-cf-probe.sh" || bad "重装覆盖了已填写的 install-cf-probe.sh"
-# 把测试替身从临时文件清掉即可，仓库副本必须仍是占位符
-grep -q '<PROBE_ID>' "$ROOT/setup/install-cf-probe.sh" || bad "仓库里的占位符被动过"
+[ ! -e "$tmp/dest/.skip-sshd" ] || bad "再次安装把操作者删掉的 .skip-sshd 写了回去"
 # 覆盖已有且内容不同的文件前要备份
 printf 'old-health\n' >"$tmp/dest/health-check.sh"
 GROK_BOT_SETUP_DIR="$tmp/dest" \
@@ -118,6 +119,14 @@ bak="$(find "$tmp/dest/state" -name 'health-check.sh.bak.*' | head -1)"
 [ -n "$bak" ] || bad "没有 health-check.sh 的备份"
 grep -q 'old-health' "$bak" || bad "备份不是被覆盖前的内容"
 grep -q 'old-health' "$tmp/dest/health-check.sh" && bad "旧 health-check.sh 没有被仓库版本替换"
+
+# 带上两个跳过文件时，健康检查不应提探针、sshd 或 Hermes
+mkdir -p "$tmp/hc"
+touch "$tmp/hc/.skip-hermes" "$tmp/hc/.skip-sshd"
+hc_out="$(GROK_BOT_SETUP_DIR="$tmp/hc" bash "$ROOT/setup/health-check.sh" || true)"
+printf '%s\n' "$hc_out" | grep -q 'cf-probe' && bad "健康检查仍提到 cf-probe"
+printf '%s\n' "$hc_out" | grep -q 'sshd' && bad "跳过 sshd 后健康检查仍提到 sshd"
+printf '%s\n' "$hc_out" | grep -q 'hermes' && bad "跳过 Hermes 后健康检查仍提到 hermes"
 
 # 打不开的 dpkg 锁不能当成占用。函数写死了系统路径，这里只在当前用户
 # 打不开这些文件时检查：应很快返回，且在没有 apt/dpkg 进程时不是“占用”。

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# cache-base-debs.sh — 在还能上网、也能 apt 的时候，把 cron 和 openssh-server
-# 的 deb 依赖下载到 deb-cache。电脑更新会清掉已安装的包；缓存放在 /workspace 下，
-# 下次恢复可以离线装回去。仓库不收录这些 deb。
+# cache-base-debs.sh — 可选。在还能上网、也能 apt 的时候，把 cron 的 deb 依赖
+# 下载到 deb-cache。电脑更新会清掉已安装的包；缓存放在 /workspace 下，下次恢复可以离线装回去。
+# 默认跳过 sshd，所以这里不下载 openssh。仓库不收录这些 deb。
 set -uo pipefail
 export GROK_BOT_RESTORE_ACTIVE=1
 
@@ -25,9 +25,8 @@ if ! as_root apt-get update; then
   exit 1
 fi
 # 包已经装上时，不加 --reinstall 就不会往 archives 里再下一份。
-# 电脑更新后仍需要这些 deb，所以这里强制重下。
-if ! as_root apt-get install -y --download-only --reinstall cron openssh-server; then
-  echo "[error] 下载 cron/openssh-server 失败" >&2
+if ! as_root apt-get install -y --download-only --reinstall cron; then
+  echo "[error] 下载 cron 失败" >&2
   exit 1
 fi
 

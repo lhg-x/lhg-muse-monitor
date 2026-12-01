@@ -47,15 +47,19 @@ wait_for_dpkg_lock() {
   return 0
 }
 
-# install_offline_debs <deb-cache-dir> [log-file]
+# install_offline_debs <deb-cache-dir> [log-file] [exclude-regex]
+# exclude-regex 是包名的 grep -E。默认跳过 sshd 时用 ^openssh，避免把缓存里的 ssh 包装回去。
 # 返回 0 表示成功（或无需安装），非 0 表示失败。
 install_offline_debs() {
-  local cache_dir="$1" log_file="${2:-/dev/null}"
+  local cache_dir="$1" log_file="${2:-/dev/null}" exclude_re="${3:-}"
   local missing="" deb pkg
 
   for deb in "$cache_dir"/*.deb; do
     [ -f "$deb" ] || continue
     pkg="$(dpkg-deb -f "$deb" Package 2>/dev/null)"
+    if [ -n "$exclude_re" ] && printf '%s\n' "$pkg" | grep -Eq "$exclude_re"; then
+      continue
+    fi
     if [ -n "$pkg" ] && ! dpkg -l "$pkg" 2>/dev/null | grep -q "^ii"; then
       missing="$missing $deb"
     fi
