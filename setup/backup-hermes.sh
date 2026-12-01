@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# backup-hermes.sh — 把 ~/.hermes 里不可再生的用户数据备份到 workspace。
+# backup-hermes.sh — 把 ~/.hermes 里不可再生的用户数据备份到 /workspace/backups。
 #
 # 备份内容：config.yaml、.env（含 API Key）、memories/、skills/、sessions/、hooks/ 等
 # 排除内容：hermes-agent/（git 仓库可重下）、tools/（可重装）、cache/、installs/、logs/
@@ -23,9 +23,12 @@
 # 退出码：0=全部成功；1=至少一个库失败（旧备份保持不变）。
 set -euo pipefail
 
-SRC="$HOME/.hermes"
-DST="$HOME/workspace/backups/hermes-home"
-STAGE="$HOME/workspace/backups/.hermes-db-stage"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "$HERE/lib-paths.sh"
+SRC="$BOX_HOME/.hermes"
+DST="$BACKUP_ROOT/hermes-home"
+STAGE="$BACKUP_ROOT/.hermes-db-stage"
 SQLITE_DBS="state.db kanban.db shared-state.db"
 
 failed=0

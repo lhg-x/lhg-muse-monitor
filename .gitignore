@@ -16,3 +16,14 @@ node_modules/
 __pycache__/
 .DS_Store
 Thumbs.db
+
+# 电脑上的运行时产物和离线缓存（不要进仓库）
+setup/deb-cache/
+setup/logs/
+setup/state/
+setup/.skip-hermes
+setup/.skip-sshd
+setup/.enable-muse-autoapprove
+*.deb
+cf-probe-linux-*
+muse-node_modules.tar.gz

@@ -9,8 +9,12 @@
 # 本地缓存路径（cf-probe-install.saved.sh）就指错了地方。
 # 所以这里显式把真目录传下去：启动器 export CF_PROBE_SETUP_DIR，安装脚本优先读它。
 set -uo pipefail
+export GROK_BOT_RESTORE_ACTIVE=1
 
-SETUP_DIR="${CF_PROBE_SETUP_DIR:-$(cd "$(dirname "$0")" && pwd)}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "$HERE/lib-paths.sh"
+SETUP_DIR="${CF_PROBE_SETUP_DIR:-$SETUP_DIR}"
 SRC="$SETUP_DIR/install-cf-probe.sh"
 LOG="$SETUP_DIR/logs/probe-install.log"
 mkdir -p "$SETUP_DIR/logs"
@@ -27,6 +31,10 @@ if wait "$pid"; then
   rc=0
 else
   rc=$?
+fi
+# 探针只认配置里的 UPDATE_PROXY。刚装完对一次；没有 https_proxy 时脚本自己退出。
+if [ "$rc" -eq 0 ]; then
+  bash "$SETUP_DIR/refresh-probe-proxy.sh" >>"$LOG" 2>&1 || true
 fi
 rm -f "$TMP_RUN"
 exit "$rc"

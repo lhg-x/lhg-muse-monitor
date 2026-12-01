@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# restore-hermes.sh — 沙盒重建后恢复 Hermes Agent（幂等，可反复跑）。
+# restore-hermes.sh — 电脑更新后恢复 Hermes Agent（幂等，可反复跑）。
 #
-# 原理：Hermes 的一切都在 $HOME 下（~/.hermes 程序+数据、~/.local/bin 启动器），
-# 沙盒重建只丢系统目录，所以通常只需重跑一次安装脚本即可恢复。
+# 原理：Hermes 的程序和数据在家目录（~/.hermes、~/.local/bin）。
+# 电脑更新会清掉已安装的系统包；家目录和 /workspace 里已保存的文件会回来。
+# node_modules 这类依赖目录不会被保存。缺二进制时重跑安装脚本。
 #
 # 三条硬规则（2026-09-26 实测踩过，违反必然导致微信全链路静默失败）：
 #  1. 健康时【完全跳过 installer】。installer 的 post-build maintenance 会动
@@ -19,11 +20,21 @@
 # 退出码：0=一切就绪；1=有步骤失败（日志里能看到是哪一步）。
 set -uo pipefail
 
-# 允许测试夹具覆盖（生产不设此变量，走 $HOME/workspace/setup）
-SETUP_DIR="${HERMES_SETUP_DIR:-$HOME/workspace/setup}"
+# 允许测试夹具覆盖。生产路径由 lib-paths.sh 解析：Grok Bot 上是 /workspace/setup。
+HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck disable=SC1091
+. "$HERE/lib-paths.sh"
+export HOME="$BOX_HOME"
+SETUP_DIR="${HERMES_SETUP_DIR:-$SETUP_DIR}"
 SAVED="$SETUP_DIR/hermes-install.sh"
 LATEST="$SETUP_DIR/hermes-install.latest.sh"
-BACKUP="$HOME/workspace/backups/hermes-home"
+if [ -d /workspace/backups/hermes-home ]; then
+  BACKUP=/workspace/backups/hermes-home
+elif [ -d "$BOX_HOME/workspace/backups/hermes-home" ]; then
+  BACKUP="$BOX_HOME/workspace/backups/hermes-home"
+else
+  BACKUP="$BACKUP_ROOT/hermes-home"
+fi
 INSTALL_URL="https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh"
 GWLOG="$HOME/.hermes/logs/weixin-gateway.log"
 

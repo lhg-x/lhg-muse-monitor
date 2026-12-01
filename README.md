@@ -1,27 +1,39 @@
 # lhg-muse-monitor
 
-Muse 沙盒监控 + 保活 + 外联审批自动化的部署实战记录。
+Grok Bot 电脑上的保活部署。产品以前叫 Muse。2026-10 的原始记录按 Muse 沙盒来写，只作历史。
 
-**这是什么**：2026-10-18 在 Muse 沙盒上按 [muse-guardian](https://github.com/bytehola/muse-guardian)（v2.6.0）技能完整部署了一遍的**实战记录**。下次拿到一台新机器，照着 `docs/部署全记录.md` 走一遍，就能复现出当前这套配置。
+**下次拿到一台新的 Grok Bot 电脑，按 [`docs/部署手册.md`](docs/部署手册.md) 做。** 不要按 `docs/部署全记录.md` 重装。那份不是现行步骤，也不再要求装 cf-probe。
 
-**包含什么**：
-- `setup/` — 9 个保活/恢复脚本（已脱敏，密钥处为占位符）+ `refresh-probe-proxy.sh`（探针代理保鲜，见部署加固建议）
-- `hooks/` — 平台 hook 探针与开机钩子的定义和脚本
-- `hooks/` — 平台 hook 探针与开机钩子的定义和脚本
-- `init.sh.template` — 开机钩子入口模板（部署时改名为 `/home/hatch/init.sh`，权限 700）
-- `docs/部署全记录.md` — 从零到上线的完整过程：每一步做了什么、为什么这么选、踩了哪些坑
-- `docs/配置清单.md` — 所有配置项、参数、文件位置（不含密钥值）
-- `docs/运维手册.md` — 日常巡检、恢复、排障命令
-- `docs/部署加固建议.md` — 2026-10-19 二次部署实战的新发现与加固建议（建议形态，合入待定）
+## 现在默认有什么
 
-**当前线上状态**（2026-10-18 部署完结时）：
-| 组件 | 状态 |
-|---|---|
-| MuseAutoApprove（外联审批自动批准） | ✅ 常驻运行，策略 A（永久允许） |
-| CF Server Monitor 探针 | ✅ `sandbox-main` 在线（HTTP 上报模式） |
-| Layer 1 沙盒内看门狗 | ✅ cron 每分钟巡检 |
-| Layer 2a 平台 hook 探针 | ⚠️ 定义已启用，待平台侧调度 |
-| Layer 2b 开机钩子 | ✅ 已验证触发 |
-| Hermes 微信机器人 | ⏭️ 用户决定跳过 |
+电脑醒着的时候，cron 每分钟跑 `watchdog.sh`。没有 cron 才用 `watchdog-loop.sh`，两者不同时跑。`~/.bashrc` 的 shell hook 默认开着，另外保留一个每 2 小时的 routine 当后盾。
 
-**密钥纪律**：本仓库不含任何真实密钥。`setup/install-cf-probe.sh` 中的 `<PROBE_ID>`、`<API_SECRET>`、`<WORKER_URL>` 部署时替换。真实密钥只存于：目标机器 `~/workspace/setup/install-cf-probe.sh`（600）、Cloudflare Worker 的 `API_SECRET`。
+默认不做：
+
+- 不装 cf-probe。旧脚本在 `archive/cf-probe/`，安装和恢复都不会调用。
+- 不装 sshd（安装时创建 `.skip-sshd`）。要启用就删掉这个文件。
+- 不装 Hermes（`.skip-hermes`）。标记还在时，看门狗也不扫描、不启动网关。
+- 不跑 MuseAutoApprove，不注册 hatch hook。旧定义在 `archive/muse-era/`。Grok Bot 的审批是 Auto-review。
+
+## 和 2026-10 相比
+
+| | 2026-10 Muse 沙盒 | 现在 |
+|---|---|---|
+| 脚本放哪 | `/home/hatch/workspace/setup` | `/workspace/setup` |
+| 家目录 | `/home/hatch` | 优先 `/home/box` |
+| 谁触发恢复 | 平台执行 `/home/hatch/init.sh`（chmod 700） | `/workspace/setup/box-init.sh`，由 shell hook、routine，或可选的 Enterprise Team Setup 调用 |
+| 对外监控 | cf-probe | 不再使用 |
+| 每分钟巡检 | cron | 有 cron 就用 cron，否则用本机循环 |
+| 审批 | MuseAutoApprove | 不安装。用 Auto-review |
+
+## 仓库里有什么
+
+- `setup/` — 恢复、看门狗、健康检查、安装脚本
+- `hooks/scripts/box-shell-hook.sh` — 写进 `~/.bashrc` 的入口
+- `hooks/routine-prompt.md` — 每 2 小时 routine 的指令
+- `archive/cf-probe/`、`archive/muse-era/` — 已退出默认路径的旧脚本和 hook
+- `docs/部署手册.md` — 现行步骤
+- `docs/部署全记录.md` — 2026-10 历史
+- `docs/配置清单.md`、`docs/运维手册.md`、`docs/部署加固建议.md` — 对照现行手册的清单、巡检和当时的加固记录
+
+仓库里没有真实探针 ID、API secret 或 Worker URL。归档的 `install-cf-probe.sh` 仍是占位符，不要填上再提交。
